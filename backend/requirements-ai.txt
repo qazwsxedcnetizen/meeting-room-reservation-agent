@@ -1,0 +1,10 @@
+# ---- RAG / Agent 依赖：跑通 22–25 节 ----
+# 安装前先确认 Python 版本。ChromaDB / sentence-transformers 在 3.13 上可能装不上，
+# 遇到编译或 onnxruntime 报错时，换 Python 3.11 的虚拟环境。
+chromadb==1.5.9
+sentence-transformers==6.0.1
+
+# ---- LangGraph Agent（24–25 节）----
+langgraph==1.2.11
+langchain-openai==1.6.2
+langchain-core==1.6.3

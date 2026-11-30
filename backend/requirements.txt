@@ -1,0 +1,13 @@
+# ---- 核心依赖：跑通 01–19 节的业务系统 ----
+fastapi==0.115.13
+uvicorn==0.34.0
+sqlalchemy==2.0.41
+pymysql==1.1.1
+cryptography==50.0.1
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+bcrypt==5.0.0
+PyJWT==2.13.0
+
+# ---- AI 对话（20–23 节）----
+openai==3.14.1
