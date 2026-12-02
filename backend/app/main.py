@@ -16,7 +16,8 @@ from app.common.exceptions import (
     http_excpetion_hadler,
     validation_excpetion_hadler,
 )
-from app.config import STATIC_DIR, UPLOAD_DIR
+from app.config import STATIC_DIR, UPLOAD_DIR, MAX_FILE_SIZE
+from app.common.upload_limit import UploadLimit
 from app.database import Base, engine
 import app.models  # noqa: F401  建表前把模型都注册上
 from app.services.reservation_service import run_expire_scan
@@ -79,7 +80,7 @@ app = FastAPI(
 # 开发阶段前端跑在 5173，直接放开跨域
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -89,6 +90,8 @@ app.add_middleware(
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 # Swagger UI 的 js/css 走本机，不再依赖国外 CDN
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+app.add_middleware(UploadLimit, limit=MAX_FILE_SIZE + 256 * 1024)
 
 # 自定义异常先注册
 app.add_exception_handler(BusinessException, bussiness_excpetion_hadler)

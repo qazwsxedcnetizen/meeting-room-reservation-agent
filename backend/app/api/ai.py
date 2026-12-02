@@ -1,4 +1,6 @@
 import json
+import logging
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -94,7 +96,9 @@ def chat_stream(
                 elif kind == "done":
                     yield _sse_line("done", {"content": payload})
         except Exception as exc:
-            yield _sse_line("error", {"message": f"AI 服务出错：{exc}"})
+            ref = uuid4().hex
+            logging.getLogger(__name__).error("chat failed ref=%s type=%s", ref, type(exc).__name__)
+            yield _sse_line("error", {"code": "CHAT_FAILED", "message": "服务暂时不可用，请重试。", "request_id": ref})
         finally:
             db.close()
 

@@ -118,10 +118,11 @@ def search(query: str, top_k: int = 2, threshold: float = 0.5) -> list[str]:
     distances = res.get("distances") or [[]]
 
     hits = []
-    for doc, distance in zip(docs[0], distances[0]):
+    for index, (doc, distance) in enumerate(zip(docs[0], distances[0])):
         score = 1 - distance  # cosine 距离转相似度
         if score >= threshold:
-            hits.append(doc)
+            source = (res.get("metadatas") or [[]])[0][index].get("source", "知识库")
+            hits.append(f"[{source}] {doc}")
     return hits
 
 

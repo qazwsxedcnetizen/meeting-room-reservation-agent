@@ -45,7 +45,7 @@ async def validation_excpetion_hadler(request: Request, exc: RequestValidationEr
 async def global_excpetion_hadler(request: Request, exc: Exception):
     """全局异常处理器"""
     # 兜底的异常一定要落日志，否则前端只看到「服务器内部错误」，无从排查
-    logger.exception("未捕获的异常：%s %s", request.method, request.url.path)
+    logger.error("request failed method=%s type=%s", request.method, type(exc).__name__)
     return JSONResponse(
         status_code=500,
         content=Response.error(code=500, message="服务器内部错误").model_dump(),
