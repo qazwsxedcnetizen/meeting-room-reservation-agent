@@ -2,6 +2,9 @@ import json
 import logging
 from uuid import uuid4
 
+from openai import APIError, APITimeoutError, AuthenticationError, RateLimitError
+from sqlalchemy.exc import SQLAlchemyError
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -98,7 +101,11 @@ def chat_stream(
         except Exception as exc:
             ref = uuid4().hex
             logging.getLogger(__name__).error("chat failed ref=%s type=%s", ref, type(exc).__name__)
-            yield _sse_line("error", {"code": "CHAT_FAILED", "message": "服务暂时不可用，请重试。", "request_id": ref})
+            categories = ((APITimeoutError, "MODEL_TIMEOUT"), (RateLimitError, "MODEL_RATE_LIMIT"),
+                          (AuthenticationError, "MODEL_AUTH"), (SQLAlchemyError, "DATABASE_ERROR"),
+                          (APIError, "MODEL_SERVICE_ERROR"))
+            code = next((label for kind, label in categories if isinstance(exc, kind)), "CHAT_FAILED")
+            yield _sse_line("error", {"code": code, "message": "服务暂时不可用，请重试。", "request_id": ref})
         finally:
             db.close()
 

@@ -8,7 +8,7 @@ def main():
     os.environ.setdefault("PYTHONIOENCODING","utf-8")
     os.environ["PYTHONDONTWRITEBYTECODE"]="1"
     os.environ.update(DATABASE_URL="sqlite://", JWT_SECRET_KEY="isolated-regression-key-32-characters", LLM_API_KEY="")
-    suites = [["-m", n] for n in ("scripts.smoke_test","scripts.test_booking_chat","scripts.test_upload","evaluation.evaluate")]
+    suites = [["-m", n] for n in ("scripts.smoke_test","scripts.test_booking_chat","scripts.test_upload","scripts.test_stream_failures","evaluation.evaluate")]
     source = "app"
     subprocess.run([sys.executable, "-m", "coverage", "erase"],check=True)
     for suite in suites:

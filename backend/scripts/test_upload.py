@@ -30,6 +30,15 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(result["original_name"], "picture.png")
         self.assertTrue((self.uploads / result["disk_name"]).is_file())
 
+    def test_pdf(self):
+        from pypdf import PdfWriter
+        document = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        writer.write(document)
+        result = self.upload(document.getvalue(), "agenda.pdf")
+        self.assertEqual(result.data["size"], len(document.getvalue()))
+
     def test_empty_corrupt_and_large(self):
         for data in [b"", b"not an image", bytes(1025)]:
             with self.subTest(size=len(data)), self.assertRaises(BusinessException):
