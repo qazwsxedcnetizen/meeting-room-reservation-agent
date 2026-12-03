@@ -1,5 +1,7 @@
 # 会议室预约 Agent
 
+[![回归测试](https://github.com/qazwsxedcnetizen/meeting-room-reservation-agent/actions/workflows/regression.yml/badge.svg?branch=audit%2Fportfolio-20261201)](https://github.com/qazwsxedcnetizen/meeting-room-reservation-agent/actions/workflows/regression.yml)
+
 我把会议室查询和实际预约接进了同一个聊天窗口。员工用一句话给出时间和人数，系统从数据库里找空房。只有员工确认方案后，系统才用登录账号提交待审核的预约。
 
 > 远程克隆后的本地演示，2026-12-02，初始化测试账号 student。
