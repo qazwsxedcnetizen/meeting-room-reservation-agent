@@ -20,6 +20,6 @@ Copy-Item .env.example .env
 
 ## 测试环境
 
-在上述虚拟环境中安装 `python -m pip install -r requirements-dev.txt`。在`backend/`执行 `python run_checks.py`。
+先在虚拟环境所在目录执行 `.\.venv\Scripts\Activate.ps1`，然后执行 `python -m pip install -r requirements-dev.txt`。在`backend/`执行 `python run_checks.py`。
 
 使用至少 32 个字符的随机 JWT 签名密钥。服务地址为 http://127.0.0.1:8000/docs ，前端开发服务器默认 5173。前端连接失败时检查 Vite 代理和后端端口。
