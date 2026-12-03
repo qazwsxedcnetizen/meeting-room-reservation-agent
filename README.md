@@ -1,27 +1,52 @@
 # 会议室预约 Agent
 
-我在课程预约系统的基础上，把查询会议室的聊天助手接到了真实预约流程。登录后，在「会议室 AI 助手」输入“明天下午三点，4 个人开会，开一小时”，页面会展示房间、日期和时间。回复“确认”才写入预约；也可以回复“换一间”或“算了”。
+我把会议室查询和实际预约接进了同一个聊天窗口。员工用一句话给出时间和人数，系统从数据库里找空房。只有员工确认方案后，系统才用登录账号提交待审核的预约。
 
-## 在本机启动
+> 远程克隆后的本地演示，2026-12-02，初始化测试账号 student。
+>
+> 我：明天下午三点，4 个人开会，开一小时
+>
+> 系统：B205 小会议室（8 座），2026-12-03 15:00–16:00，共 4 人。
+>
+> 我：确认
+>
+> 系统：已提交 B205 小会议室，2026-12-03 15:00–16:00。预约编号 1，状态：待审核。
 
-后端使用 FastAPI、SQLAlchemy 和 SQLite，前端使用 Vue 3 和 Vite。我使用 Python 3.13 验证了基础业务和预约对话。以下命令在 PowerShell 中执行。
+## 实现与目录
 
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-.\.venv\Scripts\python -c "from pathlib import Path; import secrets; p=Path('.env'); p.write_text(p.read_text().replace('JWT_SECRET_KEY=\n','JWT_SECRET_KEY='+secrets.token_hex(32)+'\n'))"
-.\.venv\Scripts\python -m scripts.seed
-.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+预约主链使用受限的中文时间解析。系统优先选择容量最小且能容纳参会者的开放房间，用半开区间判断时段重叠。方案绑定用户并保留 15 分钟。SQLite 用 BEGIN IMMEDIATE 串行化预约写事务，在事务内重新查询可用性、写预约并更新方案状态。通用问答独立使用 OpenAI 兼容服务，最多三轮工具循环。
+
+**后端**　`backend/app/api/` 处理请求，`services/` 实现查房、确认和检索，`models/` 定义数据表。
+
+**界面与测试**　`frontend/src/` 为 Vue 页面，`backend/scripts/` 为初始化与业务测试，`backend/evaluation/` 为检索评测集和计分程序。
+
+```mermaid
+flowchart LR
+  UI[Vue 3 / Vite] --> API[FastAPI + JWT]
+  API --> B[预约服务]
+  B --> DB[(SQLAlchemy / SQLite)]
+  API --> A[通用模型对话]
+  A --> R[规则文档检索]
+  A --> Q[会议室与设备只读工具]
+  Q --> DB
 ```
 
-另开终端，在仓库的 `frontend` 目录执行 `npm ci` 和 `npm run dev`，打开终端显示的本机地址。用于本地演示的账号是 `student` 和 `admin`，初始化密码均为 `123456`。这些演示账号仅供本机学习环境使用。
+## 业务流程
 
-常用中文预约表达由后端解析，查房和确认都可以离线演示。原有通用模型对话需在后端的 `.env` 中配置兼容的模型地址、名称和密钥。知识库检索另需可选依赖。
+```mermaid
+flowchart TD
+  A[人数与时段] --> B[按开放状态、容量和冲突筛选]
+  B --> C[保存限时方案]
+  C -->|取消| D[结束]
+  C -->|确认| E[检查账号并锁定写事务]
+  E -->|仍可用| F[写预约、标记方案、提交]
+  E -->|已冲突| B
+```
 
-## 复现验收
+## 在本机复现
 
-在后端虚拟环境安装 `pip install httpx==0.28.1`。保持通用模型密钥为空，在 `backend` 运行 `python -m scripts.smoke_test` 和 `python -m scripts.test_booking_chat`。两个脚本各自使用测试数据库。前端使用 `npm run build` 检查构建。
+按[安装与启动说明](docs/DEPLOYMENT.md)创建虚拟环境并完成配置。初始化数据库后，分别启动后端 Uvicorn 和前端 Vite。 安装开发依赖后执行 `python run_checks.py`。18 项基础检查、预约对话及并发场景、3 项附件测试和 1 项覆盖四类错误的 SSE 测试通过。后端行覆盖率 66%。
 
-我的实现取舍和测试结果见 [开发报告](开发报告.md)。
+日期表达受解析规则限制。检索评测只覆盖仓库 Markdown 小节；后续要补充真实提问、向量检索与生成答案评测。SQLite 并发验证覆盖两人竞争一个时段，更高负载和 MySQL 隔离级别需要另测。
+
+[接口说明](docs/API.md) · [架构](docs/ARCHITECTURE.md) · [实际测试](docs/TEST_REPORT.md) · [审查记录](docs/AUDIT_REPORT.md) · [变更记录](CHANGELOG.md)
