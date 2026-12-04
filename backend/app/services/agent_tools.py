@@ -146,7 +146,7 @@ def run_tool(name: str, arguments: str | None, db: Session) -> str:
             )
     except Exception as exc:  # 工具内部出错不要拖垮整轮对话
         return json.dumps(
-            {"error": f"工具执行失败：{exc}"}, ensure_ascii=False
+            {"error": "工具暂时不可用"}, ensure_ascii=False
         )
 
     return json.dumps(result, ensure_ascii=False)

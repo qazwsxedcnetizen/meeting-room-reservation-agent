@@ -16,7 +16,7 @@ _tmp_db = Path(tempfile.gettempdir()) / "lab_agent_smoke.db"
 if _tmp_db.exists():
     _tmp_db.unlink()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.as_posix()}"
-os.environ.setdefault("JWT_SECRET_KEY", "smoke-test-secret")
+os.environ.setdefault("JWT_SECRET_KEY", "smoke-test-only-isolated-key-32-characters")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

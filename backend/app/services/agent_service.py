@@ -6,8 +6,9 @@
 """
 
 import json
+import asyncio
 
-from openai import OpenAI
+from openai import AsyncOpenAI, OpenAI
 from sqlalchemy.orm import Session
 
 from app.common.exceptions import BusinessException
@@ -55,7 +56,12 @@ def _rag_context(query: str) -> str:
         from app.services import kb_service
 
         hits = kb_service.search(query)
+    except ImportError:
+        from app.services.lexical import retrieve
+        hits = [f"[{file} / {title}] {body}" for _, file, title, body in retrieve(query)]
     except Exception:
+        import logging
+        logging.getLogger(__name__).warning("vector retrieval unavailable")
         return ""
 
     if not hits:
@@ -164,101 +170,106 @@ async def stream_agent(db: Session, history: list[dict]):
     query = next(
         (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
     )
-    messages = build_messages(history, query)
+    messages = await asyncio.to_thread(build_messages, history, query)
+    if not settings.LLM_API_KEY:
+        raise BusinessException(message="缺少 LLM_API_KEY")
 
-    full_text = ""
+    async with AsyncOpenAI(api_key=settings.LLM_API_KEY, base_url=settings.LLM_BASE_URL, timeout=45, max_retries=1) as client:
+        full_text = ""
 
-    for _ in range(MAX_TOOL_ROUNDS):
-        stream = get_client().chat.completions.create(
-            model=settings.LLM_MODEL,
-            messages=messages,
-            tools=TOOLS,
-            temperature=0.3,
-            stream=True,
-        )
-
-        content_parts: list[str] = []
-        tool_calls: dict[int, dict] = {}
-
-        for chunk in stream:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-
-            if delta.content:
-                content_parts.append(delta.content)
-                full_text += delta.content
-                yield ("token", delta.content)
-
-            if delta.tool_calls:
-                for tc in delta.tool_calls:
-                    slot = tool_calls.setdefault(
-                        tc.index, {"id": "", "name": "", "arguments": ""}
-                    )
-                    if tc.id:
-                        slot["id"] = tc.id
-                    if tc.function:
-                        if tc.function.name:
-                            slot["name"] += tc.function.name
-                        if tc.function.arguments:
-                            slot["arguments"] += tc.function.arguments
-
-        if not tool_calls:
-            yield ("done", full_text)
-            return
-
-        # 把这一轮的工具调用记进上下文，然后逐个执行
-        messages.append(
-            {
-                "role": "assistant",
-                "content": "".join(content_parts),
-                "tool_calls": [
-                    {
-                        "id": slot["id"],
-                        "type": "function",
-                        "function": {
-                            "name": slot["name"],
-                            "arguments": slot["arguments"],
-                        },
-                    }
-                    for slot in tool_calls.values()
-                ],
-            }
-        )
-
-        for slot in tool_calls.values():
-            name = slot["name"]
-            yield ("tool_start", {"name": name, "label": TOOL_LABELS.get(name, name)})
-
-            result = run_tool(name, slot["arguments"], db)
-            yield (
-                "tool_end",
-                {"name": name, "preview": _tool_output_preview(result)},
+        for _ in range(MAX_TOOL_ROUNDS):
+            stream = await client.chat.completions.create(
+                model=settings.LLM_MODEL,
+                messages=messages,
+                tools=TOOLS,
+                temperature=0.3,
+                stream=True,
             )
 
+            content_parts: list[str] = []
+            tool_calls: dict[int, dict] = {}
+
+            async with stream:
+                async for chunk in stream:
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+
+                    if delta.content:
+                        content_parts.append(delta.content)
+                        full_text += delta.content
+                        yield ("token", delta.content)
+
+                    if delta.tool_calls:
+                        for tc in delta.tool_calls:
+                            slot = tool_calls.setdefault(
+                                tc.index, {"id": "", "name": "", "arguments": ""}
+                            )
+                            if tc.id:
+                                slot["id"] = tc.id
+                            if tc.function:
+                                if tc.function.name:
+                                    slot["name"] += tc.function.name
+                                if tc.function.arguments:
+                                    slot["arguments"] += tc.function.arguments
+
+            if not tool_calls:
+                yield ("done", full_text)
+                return
+
+            # 把这一轮的工具调用记进上下文，然后逐个执行
             messages.append(
                 {
-                    "role": "tool",
-                    "tool_call_id": slot["id"],
-                    "content": result,
+                    "role": "assistant",
+                    "content": "".join(content_parts),
+                    "tool_calls": [
+                        {
+                            "id": slot["id"],
+                            "type": "function",
+                            "function": {
+                                "name": slot["name"],
+                                "arguments": slot["arguments"],
+                            },
+                        }
+                        for slot in tool_calls.values()
+                    ],
                 }
             )
 
-    # 轮数用完，强制收尾
-    final = get_client().chat.completions.create(
-        model=settings.LLM_MODEL,
-        messages=messages,
-        tools=TOOLS,
-        tool_choice="none",
-        temperature=0.3,
-        stream=True,
-    )
-    for chunk in final:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        if delta.content:
-            full_text += delta.content
-            yield ("token", delta.content)
+            for slot in tool_calls.values():
+                name = slot["name"]
+                yield ("tool_start", {"name": name, "label": TOOL_LABELS.get(name, name)})
 
-    yield ("done", full_text)
+                result = run_tool(name, slot["arguments"], db)
+                yield (
+                    "tool_end",
+                    {"name": name, "preview": _tool_output_preview(result)},
+                )
+
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": slot["id"],
+                        "content": result,
+                    }
+                )
+
+        # 轮数用完，强制收尾
+        final = await client.chat.completions.create(
+            model=settings.LLM_MODEL,
+            messages=messages,
+            tools=TOOLS,
+            tool_choice="none",
+            temperature=0.3,
+            stream=True,
+        )
+        async with final:
+            async for chunk in final:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    full_text += delta.content
+                    yield ("token", delta.content)
+
+        yield ("done", full_text)

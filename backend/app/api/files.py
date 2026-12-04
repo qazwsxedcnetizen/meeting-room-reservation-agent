@@ -1,54 +1,75 @@
-import os
-import shutil
-import time
-import uuid
+"""Authenticated upload with validation before atomic publication."""
+import tempfile
 from pathlib import Path
+from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi import APIRouter, Depends, File, UploadFile
 
-from app.dependencies.auth import get_current_user
 from app.common.exceptions import BusinessException
 from app.common.response import Response
 from app.config import ALLOWED_EXTENSIONS, MAX_FILE_SIZE, UPLOAD_DIR
+from app.dependencies.auth import get_current_user
 
 router = APIRouter(prefix="/files", tags=["文件管理"])
 
 
+def validate(path, suffix):
+    if suffix in {".zip", ".docx", ".xlsx"}:
+        with ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > 2048 or sum(e.file_size for e in entries) > MAX_FILE_SIZE:
+                raise ValueError("archive limits")
+            required = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml"}.get(suffix)
+            if required and not {required, "[Content_Types].xml"}.issubset(archive.namelist()):
+                raise ValueError("wrong format")
+            if archive.testzip() is not None:
+                raise ValueError("invalid archive")
+    elif suffix == ".pdf":
+        from pypdf import PdfReader
+        with path.open("rb") as stream:
+            if not len(PdfReader(stream, strict=True).pages):
+                raise ValueError("no pages")
+    elif suffix in {".doc", ".xls"}:
+        from olefile import OleFileIO
+        with OleFileIO(str(path)) as doc:
+            streams = ["WordDocument"] if suffix == ".doc" else ["Workbook", "Book"]
+            if not any(doc.exists(name) for name in streams):
+                raise ValueError("wrong format")
+    else:
+        from PIL import Image
+        formats = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP", ".gif": "GIF"}
+        with Image.open(path) as image:
+            if image.format != formats[suffix] or image.width * image.height > 24_000_000:
+                raise ValueError("invalid image")
+            image.verify()
+        with Image.open(path) as image:
+            image.load()
+
+
 @router.post("/upload", dependencies=[Depends(get_current_user)])
 def upload(file: UploadFile = File(...)):
-    """文件上传的接口"""
-    if not file.filename:
-        raise BusinessException(message="文件名不能为空")
-
-    # 原始的文件名  用户头像.jpg
-    orignal_name = os.path.basename(file.filename)
-
-    # 文件后缀 .jpg
-    ext = Path(orignal_name).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise BusinessException(message=f"不支持的文件后缀：{ext}")
-
-    # 文件大小校验
-    if file.size and file.size > MAX_FILE_SIZE:
-        raise BusinessException(
-            message=f"文件不能超过 {MAX_FILE_SIZE // 1024 // 1024}MB"
-        )
-
-    # 设置唯一的文件名称，例如 199323213213_ddadaqwerq.jpg
-    disk_name = f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}{ext}"
-
-    # 文件存储的实际路径
-    save_path = UPLOAD_DIR / disk_name
-
-    # 流式写文件
-    with open(save_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    return Response.success(
-        data={
-            "original_name": orignal_name,
-            "disk_name": disk_name,
-            "size": file.size,
-            "url": f"/uploads/{disk_name}",
-        }
-    )
+    name = Path((file.filename or "").replace(chr(92), "/")).name
+    suffix = Path(name).suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise BusinessException(message="不支持的文件后缀")
+    target = uuid4().hex + suffix
+    size = 0
+    # 暂存于同一文件系统的非公开目录，校验成功后原子移动。
+    with tempfile.TemporaryDirectory(dir=UPLOAD_DIR.parent) as directory:
+        pending = Path(directory) / "upload"
+        with pending.open("wb") as out:
+            while chunk := file.file.read(256 * 1024):
+                size += len(chunk)
+                if size > MAX_FILE_SIZE:
+                    raise BusinessException(message="文件超过大小限制")
+                out.write(chunk)
+        if not size:
+            raise BusinessException(message="空文件")
+        try:
+            validate(pending, suffix)
+        except Exception as exc:
+            raise BusinessException(message="文件格式不匹配或已损坏") from exc
+        pending.replace(UPLOAD_DIR / target)
+    return Response.success(data={"original_name": name, "disk_name": target,
+                                  "size": size, "url": f"/uploads/{target}"})
