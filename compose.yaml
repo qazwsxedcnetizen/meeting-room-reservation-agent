@@ -1,0 +1,27 @@
+services:
+  api:
+    build: .
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
+      LLM_API_KEY: ""
+      TZ: Asia/Shanghai
+    volumes:
+      - data:/data
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 3s
+      retries: 20
+      timeout: 5s
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+volumes:
+  data:
+  uploads:
