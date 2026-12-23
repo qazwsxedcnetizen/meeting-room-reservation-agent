@@ -27,7 +27,21 @@ docker compose up --build -d --wait
 
 访问 http://127.0.0.1:8080 ，示例员工 student、管理员 admin，密码均为 123456。仅在本机使用。容器默认关闭外部模型调用，规则预约无需密钥。数据与附件分别保存在命名卷。用 `docker compose down` 停止并保留数据。更换 JWT 密钥会使旧登录失效。Nginx 反代 API 和附件，关闭 SSE 缓冲，后端端口不映射到宿主机。
 
-实测使用本机 npm ci 和 npm run build 的产物、预先下载的 Python 依赖、缓存的 Nginx 镜像完成 Compose 健康检查、首页和员工登录。在线多阶段构建在下载镜像时超时，未完整验证。
+### 在线构建验收
+
+2026-12-23 在 WSL Ubuntu 和 Docker Compose 上从官方源拉取基础镜像，执行无缓存构建。Node 22 容器内执行 npm ci、npm run build，Python 3.13 容器联网安装依赖，Nginx 提供页面并反向代理到 FastAPI。两容器均通过健康检查。实测首页、员工登录和聊天预约预览成功。未使用预先构建的 dist 或宿主机离线安装包。
+
+在新的演示环境上复测，用以下命令替代上面的启动命令。脚本会生成一份 15 分钟有效的方案，不会确认或写入正式预约。仅使用空白演示库，明天下午 15 点需要有空房。
+
+~~~powershell
+$env:JWT_SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+docker compose build --no-cache
+docker compose up --no-build -d --wait
+python smoke_compose.py
+docker compose down
+~~~
+
+设置了其他 WEB_PORT 时，给脚本传入相同的 --port。镜像源超时时可先分别运行 docker pull node:22-alpine、docker pull nginx:alpine 和 docker pull python:3.13-slim，确认网络恢复后再构建。
 
 ## 并发确认与重复提交
 
