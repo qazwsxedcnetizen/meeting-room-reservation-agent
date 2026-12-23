@@ -16,6 +16,48 @@
 
 ![测试账号在浏览器中确认预约](docs/booking.png)
 
+## Docker Compose 本机演示
+
+在仓库根目录用 PowerShell 启动，需要 Docker Compose v2 或更高版本。首次构建需要联网。
+
+~~~powershell
+$env:JWT_SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+docker compose up --build -d --wait
+~~~
+
+访问 http://127.0.0.1:8080 ，示例员工 student、管理员 admin，密码均为 123456。仅在本机使用。容器默认关闭外部模型调用，规则预约无需密钥。数据与附件分别保存在命名卷。用 `docker compose down` 停止并保留数据。更换 JWT 密钥会使旧登录失效。Nginx 反代 API 和附件，关闭 SSE 缓冲，后端端口不映射到宿主机。
+
+实测使用本机 npm ci 和 npm run build 的产物、预先下载的 Python 依赖、缓存的 Nginx 镜像完成 Compose 健康检查、首页和员工登录。在线多阶段构建在下载镜像时超时，未完整验证。
+
+## 并发确认与重复提交
+
+在 backend 目录安装开发依赖后运行下列命令。每次独立建临时 SQLite 文件，创建 50 个用户并签发测试 JWT。预先分别拿到同一时段 B205 的不同预约方案，再同时请求确认。每轮核对成功账号、会议室、时段、待审核状态和总行数，并重放一次成功请求。出现 HTTP 错误或未知回复直接判失败。
+
+~~~bash
+python -m scripts.benchmark_booking --users 50 --rounds 3
+~~~
+
+| 同时确认用户数 | 轮次 | 新增预约 | 冲突提示 | 超订 | 平均耗时 | P95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 3 | 3 | 147/147 | 0 | 303.87 ms | 741.85 ms |
+
+Windows / Python 3.13，HTTPX ASGI 进程内实测。计时仅含 150 次确认，不含网络、登录、预生成方案和重放。P95 取升序第 143 项。每轮更换日期。该结果只描述本次并发场景。常规回归还会执行 8 人竞争一轮。
+
+## 规则和本地模型的解析对比
+
+先启动兼容 OpenAI 的本地服务，再从 backend 运行以下脚本。固定当前时间，预热一次后逐条处理同一组 6 条预约。比较人数、日期、起止时间四个字段的严格匹配，不写库。
+
+~~~bash
+python -m scripts.benchmark_route --model qwen-lab --port 11434
+~~~
+
+| 解析器 | 四字段全对 | 单请求平均耗时 | 总 Token |
+| --- | ---: | ---: | ---: |
+| 本地规则 | 6/6 | 0.0294 ms | 0 |
+| Qwen2.5-0.5B-Instruct，llama.cpp CPU，4 线程 | 0/6 | 652.24 ms | 731 |
+
+这 6 条均在规则支持范围内。模型使用零样本提示，3 条未生成可解析的 JSON，另 3 条字段结构或数值错误。规则走进程内函数，模型含本机 HTTP 开销。此样本免去 731 个输入与输出 Token，不能换算为线上费用或一般请求的节省比例。
+
 ## 实现与目录
 
 预约主链使用受限的中文时间解析。系统优先选择容量最小且能容纳参会者的开放房间，用半开区间判断时段重叠。方案绑定用户并保留 15 分钟。SQLite 用 BEGIN IMMEDIATE 串行化预约写事务，在事务内重新查询可用性、写预约并更新方案状态。通用问答独立使用 OpenAI 兼容服务，最多三轮工具循环。
@@ -51,6 +93,6 @@ flowchart TD
 
 按[安装与启动说明](docs/DEPLOYMENT.md)创建虚拟环境并完成配置。初始化数据库后，分别启动后端 Uvicorn 和前端 Vite。 安装开发依赖后执行 `python run_checks.py`。18 项基础检查、预约对话及并发场景、3 项附件测试和 1 项覆盖四类错误的 SSE 测试通过。后端行覆盖率 66%。
 
-日期表达受解析规则限制。检索评测只覆盖仓库 Markdown 小节；后续要补充真实提问、向量检索与生成答案评测。SQLite 并发验证覆盖两人竞争一个时段，更高负载和 MySQL 隔离级别需要另测。
+日期表达受解析规则限制。检索评测只覆盖仓库 Markdown 小节；后续要补充真实提问、向量检索与生成答案评测。跨进程或其他数据库的事务隔离需要单独验证。
 
 [接口说明](docs/API.md) · [架构](docs/ARCHITECTURE.md) · [实际测试](docs/TEST_REPORT.md) · [审查记录](docs/AUDIT_REPORT.md) · [变更记录](CHANGELOG.md)
